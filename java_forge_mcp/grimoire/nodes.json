@@ -56,6 +56,20 @@
      "params": {"transport": {"type": "text", "default": "virtual_thread_http_client", "locked": true}}},
     {"id": "ai.self_heal", "category": "ai", "title": "Self-Healing Exception Telemetry",
      "inputs": [{"name": "on_error", "type": "exec"}, {"name": "report", "type": "text"}],
+     "outputs": [{"name": "then", "type": "exec"}]},
+
+    {"id": "Event_OnCoraChat", "category": "ai", "title": "On Cora Chat (10.2.1.32)",
+     "subnet_ip": "10.2.1.32",
+     "inputs": [],
+     "outputs": [{"name": "then", "type": "exec"}, {"name": "player", "type": "entity"}, {"name": "message", "type": "text"}]},
+    {"id": "Action_CoraSetEmotionAndForm", "category": "ai", "title": "Cora Set Emotion & Form (10.2.1.33)",
+     "subnet_ip": "10.2.1.33",
+     "inputs": [{"name": "do", "type": "exec"}, {"name": "mood", "type": "text"}, {"name": "form", "type": "text"}],
+     "outputs": [{"name": "then", "type": "exec"}],
+     "params": {"form": {"type": "text", "default": "DRONE", "enum": ["DRONE", "HOLOGRAM"]}}},
+    {"id": "Action_CoraSaveOrRunIdea", "category": "ai", "title": "Cora Save or Run Idea (10.2.1.34)",
+     "subnet_ip": "10.2.1.34",
+     "inputs": [{"name": "do", "type": "exec"}, {"name": "action_op", "type": "text"}, {"name": "idea_tag", "type": "text"}, {"name": "payload", "type": "text"}],
      "outputs": [{"name": "then", "type": "exec"}]}
   ]
 }

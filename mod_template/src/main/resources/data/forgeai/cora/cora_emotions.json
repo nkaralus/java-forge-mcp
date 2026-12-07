@@ -1,0 +1,35 @@
+{
+  "schema": "cora-emotions/1",
+  "moods": {
+    "IDLE_SMILE": {
+      "visor": "AMBER_SMILE",
+      "particle": "minecraft:end_rod",
+      "triggers": ["idle", "cora_follow"]
+    },
+    "CURIOUS": {
+      "visor": "AMBER_TILT",
+      "particle": "minecraft:electric_spark",
+      "triggers": ["cora_chat", "new_block"]
+    },
+    "FOCUSED_SCAN": {
+      "visor": "CYAN_SCANNER",
+      "particle": "minecraft:soul_fire_flame",
+      "triggers": ["inspect_ship", "cora_dock"]
+    },
+    "BUILDING_HYPED": {
+      "visor": "AMBER_CHEVRONS",
+      "particle": "minecraft:wax_on",
+      "triggers": ["block_building", "run_blueprint"]
+    },
+    "PROUD": {
+      "visor": "AMBER_STAR",
+      "particle": "minecraft:happy_villager",
+      "triggers": ["build_complete", "gametest_pass"]
+    },
+    "ALERT_WARNING": {
+      "visor": "RED_ALERT",
+      "particle": "minecraft:flame",
+      "triggers": ["broadside_combat", "hull_breach"]
+    }
+  }
+}

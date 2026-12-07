@@ -36,6 +36,11 @@ License: **AGPL-3.0-only** (decided; matches `engine-telemetry-bus`).
 - NeoForge 1.21.1 starter mod with `TelemetryBridge.java` plus optional `cora-sentinel` socket isolation.
 - Register `java-forge-mcp` in `air-ship-java`; validate Fighter (485), Corvette (1,606) and Frigate (3,724) end-to-end.
 
+## Phase 6: Dual-Form Cora Companion & Mule RAG Idea Keeper
+- Canonical visual concept sheets: `docs/assets/cora/cora_bot.jpg` (mobile drone) and `docs/assets/cora/cora_human_form_holograph.jpg` (docked hologram).
+- Deterministic 20 TPS `CoraStateMachine.java` + `cora_emotions.json`, `CoraBotEntity.java`, `ForgeHoloEmitterBlock.java`, `CoraHologramEntity.java`.
+- `CoraMuleBridge.java` + `cora_mind_bridge.py` (`mule-protocol` slot brain + `cora-mind` RAG namespace) and Grimoire nodes `10.2.1.32..34`.
+
 ## Known limits and open questions
 - `subnetbus` bounds are 2-D (x, y, w, h): fine for plan-view footprints, not for 3-D vehicle clearance (Phase 4 needs its own 3-D geometry).
 - VRAM `est_gib` figures in `model_registry.py` are budgeting estimates, not measurements; `free_all_vram()` and the lease are tested against fakes, not a live GPU.

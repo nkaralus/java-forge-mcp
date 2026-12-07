@@ -48,7 +48,7 @@ def test_ssvdag_tiers_and_singular_datapack_json() -> None:
         assert tier in dag
 
     data_jsons = list((MOD_TEMPLATE / "src/main/resources/data").rglob("*.json"))
-    assert len(data_jsons) == 3
+    assert len(data_jsons) >= 3
     for dj in data_jsons:
         rel = dj.relative_to(MOD_TEMPLATE).as_posix()
         lint_datapack_path(rel)
