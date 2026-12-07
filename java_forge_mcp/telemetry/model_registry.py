@@ -51,6 +51,22 @@ ROLE_SPECS: Dict[str, Dict[str, Any]] = {
 HEALTH = {"coder": "http://127.0.0.1:8080/health", "eyes": "http://127.0.0.1:8081/health", "brain": "http://127.0.0.1:8082/health",
           "image": INVOKEAI_URL + "/api/v1/app/version"}
 
+VOICE_MODELS: Dict[str, Dict[str, Any]] = {
+    "stt": {
+        "engine": "faster-whisper",
+        "device": "cpu",
+        "compute_type": "int8",
+        "est_gib": 0.0,
+        "default_path": r"C:\Users\Nkara\ai-models\voice\stt\faster-whisper-base.en",
+    },
+    "tts": {
+        "engine": "piper-tts",
+        "device": "cpu",
+        "est_gib": 0.0,
+        "default_path": r"C:\Users\Nkara\ai-models\voice\tts\en\en_US\amy\medium\en_US-amy-medium.onnx",
+    },
+}
+
 
 class LeaseError(RuntimeError):
     """Raised loudly when the VRAM rule cannot be satisfied."""

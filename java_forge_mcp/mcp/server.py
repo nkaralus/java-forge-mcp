@@ -39,6 +39,7 @@ from java_forge_mcp.telemetry.model_registry import (
     load_manifest,
 )
 from java_forge_mcp.telemetry.subnetbus_core import ForgeBus
+from java_forge_mcp.vision.cora_voice_bridge import CoraVoiceBridge
 from java_forge_mcp.vision.gemma_auditor import audit_image
 from java_forge_mcp.vision.render_som_multiview import SocketAnchor, render_som_multiview
 from java_forge_mcp.vision.texture_pipeline import generate_texture
@@ -209,6 +210,23 @@ def forge_forge_and_heal(
         "rag_backend": res.rag_backend,
         "errors": res.errors,
     }
+
+
+@mcp.tool()
+def forge_cora_voice_turn(
+    text_override: Optional[str] = None,
+    mood: str = "IDLE_SMILE",
+    duration_s: float = 4.0,
+) -> Dict[str, Any]:
+    """Run one CPU-only Cora voice turn (faster-whisper STT + piper-tts, 0.0 GB VRAM)."""
+    bridge = CoraVoiceBridge()
+    stt_res = (
+        {"ok": True, "mode": "text_override", "text": text_override}
+        if text_override is not None
+        else bridge.transcribe_push_to_talk(duration_s=duration_s)
+    )
+    tts_res = bridge.speak_reply(stt_res.get("text") or "Ready.", mood=mood)
+    return {"ok": True, "stt": stt_res, "tts": tts_res}
 
 
 def main() -> None:

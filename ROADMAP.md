@@ -41,6 +41,10 @@ License: **AGPL-3.0-only** (decided; matches `engine-telemetry-bus`).
 - Deterministic 20 TPS `CoraStateMachine.java` + `cora_emotions.json`, `CoraBotEntity.java`, `ForgeHoloEmitterBlock.java`, `CoraHologramEntity.java`.
 - `CoraMuleBridge.java` + `cora_mind_bridge.py` (`mule-protocol` slot brain + `cora-mind` RAG namespace) and Grimoire nodes `10.2.1.32..34`.
 
+## Phase 6B: CPU-Only Cora Voice I/O (`cora_voice_bridge.py`)
+- `VOICE_MODELS` in `telemetry/model_registry.py`: `faster-whisper-base.en` (CPU `int8`, `0.0 GB` VRAM) and `piper-tts` `en_US-amy-medium.onnx` (CPU, `0.0 GB` VRAM).
+- `vision/cora_voice_bridge.py` (`CoraVoiceBridge`) + `forge_cora_voice_turn` MCP tool in `mcp/server.py` with graceful text-only fallback in headless CI.
+
 ## Known limits and open questions
 - `subnetbus` bounds are 2-D (x, y, w, h): fine for plan-view footprints, not for 3-D vehicle clearance (Phase 4 needs its own 3-D geometry).
 - VRAM `est_gib` figures in `model_registry.py` are budgeting estimates, not measurements; `free_all_vram()` and the lease are tested against fakes, not a live GPU.
