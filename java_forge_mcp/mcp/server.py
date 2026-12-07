@@ -1,0 +1,192 @@
+"""java-forge-mcp stdio MCP server (Phase 2).
+
+Exposes NeoForge 1.21.1 orchestration tools over stdio using `mcp.server.fastmcp.FastMCP`:
+- `forge_compile_blueprint`
+- `forge_inspect_mesh`
+- `forge_generate_texture`
+- `forge_run_gametest`
+- `forge_vram_lease`
+- `forge_get_grimoire`
+
+Every write is gated through `ForgeBus` (`subnetbus_core.py`, `10.2.1.0/24`, `GI_1..GI_3`),
+and `forge_run_gametest` calls `before_run_client()` (`free_all_vram()`) before Gradle.
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+try:
+    from mcp.server.mcpserver import MCPServer
+except ImportError:  # mcp < 2.x
+    from mcp.server.fastmcp import FastMCP as MCPServer
+
+from java_forge_mcp.harness.blueprint_compiler import (
+    BlueprintError,
+    load_catalog,
+    to_ascii,
+    to_mermaid,
+    validate as validate_blueprint,
+)
+from java_forge_mcp.telemetry.model_registry import (
+    VramLease,
+    before_run_client,
+    free_all_vram,
+    load_manifest,
+)
+from java_forge_mcp.telemetry.subnetbus_core import ForgeBus
+from java_forge_mcp.vision.gemma_auditor import audit_image
+from java_forge_mcp.vision.render_som_multiview import SocketAnchor, render_som_multiview
+from java_forge_mcp.vision.texture_pipeline import generate_texture
+
+mcp = MCPServer("java-forge")
+
+
+def _repo_root(repo_path: Optional[str] = None) -> Path:
+    raw = repo_path or os.environ.get("JAVA_FORGE_REPO") or os.getcwd()
+    return Path(raw).resolve()
+
+
+def _gate_write(bus: ForgeBus, rel_path: str, op: str, frame_id: str) -> None:
+    """Gate a file write through ForgeBus (MuleValidator + GI_1..GI_3 + TOCTOU)."""
+    expect = bus.expected(frame_id=frame_id, op=op, target="%Repo")
+    block = {
+        "frame_id": expect["frame_id"],
+        "subnet": expect["subnet"],
+        "op": expect["op"],
+        "target": expect["target"],
+        "ref": expect["ref"],
+    }
+    verdict = bus.gate(block, paths=[rel_path], fs_op="write")
+    if not bus.commit_still_valid(verdict):
+        raise RuntimeError("TOCTOU: registry changed before commit")
+
+
+@mcp.tool()
+def forge_get_grimoire(category: Optional[str] = None) -> Dict[str, Any]:
+    """Return the NeoForge 1.21.1 Grimoire node catalog (optionally filtered by category)."""
+    cat = load_catalog()
+    nodes = list(cat["nodes"].values())
+    if category:
+        nodes = [n for n in nodes if n.get("category") == category]
+    return {"schema": cat["meta"]["schema"], "target": cat["meta"]["target"], "nodes": nodes}
+
+
+@mcp.tool()
+def forge_compile_blueprint(
+    blueprint_json: str,
+    fmt: str = "ascii",
+) -> Dict[str, Any]:
+    """Validate a node-graph blueprint against grimoire/nodes.json and render its topology."""
+    cat = load_catalog()
+    bp = json.loads(blueprint_json)
+    validate_blueprint(bp, cat)
+    view = to_mermaid(bp, cat) if fmt.lower() == "mermaid" else to_ascii(bp, cat)
+    return {"ok": True, "format": fmt.lower(), "topology": view}
+
+
+@mcp.tool()
+def forge_inspect_mesh(
+    mesh_path: str,
+    out_rel_path: str,
+    repo_path: Optional[str] = None,
+    run_gemma: bool = False,
+    anchors: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """Render a 1024x1024 2x2 CPU Workbench SoM wireframe and optionally audit with Gemma 4 (:8081)."""
+    root = _repo_root(repo_path)
+    bus = ForgeBus(root)
+    _gate_write(bus, out_rel_path, op="audit_wireframe", frame_id="inspect-mesh")
+
+    sock_anchors = [
+        SocketAnchor(label=str(a["label"]), xyz=(float(a["x"]), float(a["y"]), float(a["z"])))
+        for a in (anchors or [])
+    ]
+    out_abs = root / out_rel_path
+    rendered = render_som_multiview(Path(mesh_path), out_abs, anchors=sock_anchors)
+    result: Dict[str, Any] = {"ok": True, "render_path": str(rendered)}
+    if run_gemma:
+        card = audit_image(rendered, bus, frame_id="inspect-mesh", op="audit_wireframe")
+        result["gemma_passed"] = card.passed
+        result["verdict"] = card.verdict
+        result["defects"] = [
+            {"severity": d.severity, "region": d.region, "description": d.description}
+            for d in card.defects
+        ]
+    return result
+
+
+@mcp.tool()
+def forge_generate_texture(
+    prompt: str,
+    out_rel_path: str,
+    target_size: int = 16,
+    repo_path: Optional[str] = None,
+    source_image: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Generate/downscale a 16/32/64 px RGBA PNG texture via InvokeAI (:9090) + NEAREST."""
+    root = _repo_root(repo_path)
+    bus = ForgeBus(root)
+    _gate_write(bus, out_rel_path, op="emit_texture", frame_id="gen-texture")
+
+    out_abs = root / out_rel_path
+    saved = generate_texture(
+        prompt,
+        out_abs,
+        target_size=target_size,
+        source_image=Path(source_image) if source_image else None,
+    )
+    return {"ok": True, "texture_path": str(saved), "size": target_size}
+
+
+@mcp.tool()
+def forge_vram_lease(action: str = "status") -> Dict[str, Any]:
+    """Manage the 12 GB RTX 5070 VRAM lease: 'status', 'free_all', or 'reclaim_brain'."""
+    act = action.lower()
+    if act == "free_all":
+        killed = free_all_vram()
+        return {"ok": True, "action": "free_all", "killed": killed}
+    if act == "reclaim_brain":
+        spawned = VramLease().reclaim_brain(load_manifest())
+        return {"ok": True, "action": "reclaim_brain", "spawned": spawned}
+    if act == "status":
+        manifest = load_manifest()
+        return {"ok": True, "action": "status", "gpu": manifest.get("gpu"), "workers": manifest.get("workers")}
+    raise ValueError(f"Unknown forge_vram_lease action: {action!r}")
+
+
+@mcp.tool()
+def forge_run_gametest(
+    repo_path: Optional[str] = None,
+    task: str = "runGameTestServer",
+) -> Dict[str, Any]:
+    """Free all VRAM (mandatory before Minecraft), then run Gradle GameTestServer."""
+    root = _repo_root(repo_path)
+    before_run_client()
+    gradlew = root / ("gradlew.bat" if os.name == "nt" else "gradlew")
+    if not gradlew.is_file():
+        raise FileNotFoundError(f"Gradle wrapper not found: {gradlew}")
+    proc = subprocess.run(
+        [str(gradlew), task, "--no-daemon"],
+        cwd=str(root),
+        capture_output=True,
+        text=True,
+        timeout=600,
+    )
+    return {
+        "ok": proc.returncode == 0,
+        "returncode": proc.returncode,
+        "stdout": proc.stdout[-4000:],
+        "stderr": proc.stderr[-4000:],
+    }
+
+
+def main() -> None:
+    mcp.run(transport="stdio")
+
+
+if __name__ == "__main__":
+    main()
