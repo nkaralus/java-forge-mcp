@@ -31,6 +31,7 @@ from java_forge_mcp.harness.blueprint_compiler import (
     to_mermaid,
     validate as validate_blueprint,
 )
+from java_forge_mcp.harness.self_heal_loop import forge_and_heal
 from java_forge_mcp.telemetry.model_registry import (
     VramLease,
     before_run_client,
@@ -181,6 +182,32 @@ def forge_run_gametest(
         "returncode": proc.returncode,
         "stdout": proc.stdout[-4000:],
         "stderr": proc.stderr[-4000:],
+    }
+
+
+@mcp.tool()
+def forge_forge_and_heal(
+    rel_path: str,
+    intent: str,
+    repo_path: Optional[str] = None,
+    max_retries: int = 3,
+    run_gametest: bool = False,
+) -> Dict[str, Any]:
+    """Run closed-loop Java 21 generation, CascadeTransaction, Gradle verification, and Mule RAG promotion."""
+    root = _repo_root(repo_path)
+    res = forge_and_heal(
+        root,
+        rel_path,
+        intent,
+        max_retries=max_retries,
+        run_gametest=run_gametest,
+    )
+    return {
+        "ok": res.ok,
+        "attempts": res.attempts,
+        "rel_path": res.rel_path,
+        "rag_backend": res.rag_backend,
+        "errors": res.errors,
     }
 
 
