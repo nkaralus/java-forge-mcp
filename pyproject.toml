@@ -28,7 +28,7 @@ java-forge-mcp = "java_forge_mcp.mcp.server:main"
 include = ["java_forge_mcp*"]
 
 [tool.setuptools.package-data]
-java_forge_mcp = ["templates/*"]
+java_forge_mcp = ["templates/*", "grimoire/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
