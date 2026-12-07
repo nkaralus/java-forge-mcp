@@ -1,0 +1,46 @@
+{
+  "schema": "forge-models/1",
+  "note": "Sanitized template. Copy to ~/.forge_models.json (or set FORGE_MODELS_JSON) and fill in your own paths. Entries use env-style placeholders; never commit real paths.",
+  "gpu": {
+    "vram_gib": 12,
+    "lease_rule": {
+      "one_heavy_model_at_a_time": true,
+      "before_minecraft_runClient": "free_all_vram()",
+      "after_playtest": "restart the :8082 tier only"
+    }
+  },
+  "llama_server": {"path": "${LLAMA_SERVER_BIN}", "args": "-ngl 99"},
+  "workers": {
+    "coder": {
+      "port": 8080,
+      "model": "Qwen 2.5 Coder 14B Instruct",
+      "role": "mule-protocol GBNF/JSON slot filler for Java 21 / NeoForge / Fabric code",
+      "residency": "on_demand",
+      "gguf_path": "${MODELS_DIR}/<qwen2.5-coder-14b-instruct>.gguf"
+    },
+    "eyes": {
+      "port": 8081,
+      "model": "Gemma 4 Vision",
+      "role": "wireframe and texture auditor",
+      "residency": "on_demand",
+      "fold_system": true,
+      "gguf_path": "${MODELS_DIR}/<gemma-4-vision>.gguf"
+    },
+    "brain": {
+      "port": 8082,
+      "model": "Qwen 2.5 3B Instruct Q4_K_M",
+      "role": "live in-mod NPC/entity cognition",
+      "residency": "resident",
+      "gguf_path": "${MODELS_DIR}/qwen2.5-3b-instruct-q4_k_m.gguf"
+    },
+    "image": {
+      "ports": [8083, 9090],
+      "role": "headless 16x16 / 32x32 / 64x64 pixel-art generation, downscaled with Image.NEAREST",
+      "residency": "on_demand",
+      "backend_url": "http://127.0.0.1:9090"
+    }
+  },
+  "services": {
+    "mule_rag": {"url": "http://127.0.0.1:8765"}
+  }
+}

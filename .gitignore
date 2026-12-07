@@ -1,0 +1,10 @@
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.venv/
+.cascade_java/
+.forge_state*.json
+.forge_models.json
+build/
+run/
+.gradle/

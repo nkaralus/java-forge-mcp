@@ -1,0 +1,20 @@
+{
+  "mcpServers": {
+    "java-forge": {
+      "command": "java-forge-mcp",
+      "args": [],
+      "env": {
+        "JAVA_FORGE_AI_FAMILY": "antigravity",
+        "JAVA_FORGE_TARGET": "minecraft_java_1_21_1",
+        "JAVA_FORGE_REPO": "<absolute path of the mod repo, e.g. your air-ship-java checkout>",
+        "FORGE_MODELS_JSON": "<absolute path of your .forge_models.json>",
+        "MULE_RAG_URL": "http://127.0.0.1:8765"
+      }
+    }
+  },
+  "write_fence": {
+    "allow": ["src/**", "build.gradle", "settings.gradle", "gradle.properties", "README.md", "docs/**", ".agy/**"],
+    "deny": ["build/**", "run/**", ".gradle/**", ".cascade_java/**", "gradle/wrapper/**", "gradlew", "gradlew.bat", "*.jar", ".git/**"],
+    "note": "Advisory, mirrors air-ship-java/.agy/mcp.json. Enforcement is GI_2/GI_3 inside the server, not this list."
+  }
+}

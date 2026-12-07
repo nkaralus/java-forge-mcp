@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "java-forge-mcp"
+version = "0.0.1"
+description = "MCP server that forges Minecraft Java 1.21.1+ (NeoForge / Fabric) mods with local models: deterministic gates, atomic rollback, wireframe and texture audits."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "nkaralus" }]
+dependencies = [
+  "mcp[cli]>=1.2",
+  "pillow>=10",
+  # Shared local stack. Both are public repos by the same author; pin a tag or commit once they cut releases.
+  "engine-telemetry-bus @ git+https://github.com/nkaralus/engine-telemetry-bus.git",
+  "mule-protocol @ git+https://github.com/nkaralus/mule-protocol.git",
+]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[project.scripts]
+java-forge-mcp = "java_forge_mcp.mcp.server:main"
+
+[tool.setuptools.packages.find]
+include = ["java_forge_mcp*"]
+
+[tool.setuptools.package-data]
+java_forge_mcp = ["templates/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
