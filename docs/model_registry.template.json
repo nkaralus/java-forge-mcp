@@ -27,16 +27,17 @@
       "residency": "on_demand",
       "heavy": true,
       "role": "mule-protocol GBNF/JSON slot filler for Java 21 / NeoForge 1.21.1 code",
-      "gguf_path": "${MODELS_DIR}/qwen2.5-coder-14b<variant>.gguf"
+      "gguf_path": "${MODELS_DIR}/qwen2.5-coder-14b.gguf"
     },
     "eyes": {
       "port": 8081,
-      "model": "Gemma 4 Vision",
+      "model": "Gemma 4 E4B Vision",
       "residency": "on_demand",
       "heavy": true,
       "fold_system": true,
       "role": "Art Director: structured defect cards from Blender Workbench wireframes and textures",
-      "gguf_path": "${MODELS_DIR}/gemma-4<variant>.gguf"
+      "gguf_path": "${MODELS_DIR}/gemma-4-E4B-it-Q4_0.gguf",
+      "mmproj_path": "${MODELS_DIR}/mmproj-gemma-4-E4B-it-BF16.gguf"
     },
     "brain": {
       "port": 8082,
@@ -44,7 +45,7 @@
       "residency": "resident",
       "heavy": false,
       "role": "resident ~2.5 GB in-mod brain (NPC/entity cognition) reached via TelemetryBridge.java",
-      "gguf_path": "${MODELS_DIR}/qwen2.5-3b-instruct<variant>.gguf"
+      "gguf_path": "${MODELS_DIR}/qwen2.5-3b-instruct-q4_k_m.gguf"
     },
     "image": {
       "ports": [
@@ -56,7 +57,15 @@
       "heavy": true,
       "exclusive": true,
       "backend_url": "http://127.0.0.1:9090",
-      "role": "local image generation; output is downscaled with Image.NEAREST to 16/32/64 px"
+      "role": "local image generation; output is downscaled with Image.NEAREST to 16/32/64 px",
+      "installs": [
+        {
+          "kind": "invokeai",
+          "root": "${INVOKEAI_ROOT}",
+          "api": "http://127.0.0.1:9090"
+        }
+      ],
+      "gguf_path": "${INVOKEAI_ROOT}/models/<id>/z_image_turbo-Q4_K.gguf"
     }
   },
   "services": {

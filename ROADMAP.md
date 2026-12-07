@@ -4,6 +4,8 @@ Target: **NeoForge 1.21.1** (Mojang mappings, Java 21). Hardware: RTX 5070 12 GB
 
 Status: **Phase 1 and Phase 2 built** (31 tests green). `telemetry/model_registry.py` (model vault, manifest discovery, VRAM lease, `free_all_vram()`/`before_run_client()`), `telemetry/subnetbus_core.py` (`10.2.1.0/24` registry, Mule validation, GI_1..GI_3 plus write fence), `grimoire/nodes.json` and `harness/blueprint_compiler.py` exist under `java_forge_mcp/`. The MCP server itself is not written: the `java-forge-mcp` entry point (`java_forge_mcp.mcp.server:main`) is a placeholder. Each phase ends with a human review.
 
+Scanner: checks every drive's known model folders plus Ollama, the HuggingFace cache and InvokeAI/ComfyUI/A1111/Forge installs (`--deep` walks whole drives); inventory table via `--inventory`; per-role `acquire` hints for anything MISSING.
+
 License: **AGPL-3.0-only** (decided; matches `engine-telemetry-bus`).
 
 ## Phase 1: Model Vault & `subnetbus` Telemetry Core (`telemetry/`)

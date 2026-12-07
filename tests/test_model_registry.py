@@ -155,3 +155,94 @@ def test_os_profile_scan_is_read_only_and_detects_drift(tmp_path):
     assert h["worker_ports"][9999] == "x" and h["gguf_router"] == "a.gguf" and f.read_bytes() == before
     m = discover(tmp_path, make_home(tmp_path), os_profile=f)
     assert m["os_profile_hints"]["drift"]
+
+
+# ---- scanner: every drive, Ollama, HuggingFace, image installs, binaries
+def touch(p, size=1):
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(b"x" * size)
+    return p
+
+
+def test_eyes_needs_model_and_mmproj_partial_when_only_one(tmp_path):
+    home = make_home(tmp_path, False)
+    touch(home / "bedrock-settlement-runtime" / "tools" / "models" / "gemma-4-E4B-it-Q4_0.gguf")
+    m = discover(tmp_path, home)
+    assert m["workers"]["eyes"]["status"] == "PARTIAL" and m["workers"]["eyes"]["mmproj_path"] is None
+    touch(home / "bedrock-settlement-runtime" / "tools" / "models" / "mmproj-gemma-4-E4B-it-BF16.gguf")
+    m = discover(tmp_path, home)
+    assert m["workers"]["eyes"]["status"] == "FOUND" and m["workers"]["eyes"]["gguf"] == "gemma-4-E4B-it-Q4_0.gguf"
+
+
+def test_mmproj_is_never_bound_as_the_model(tmp_path):
+    home = make_home(tmp_path, False)
+    touch(home / "bedrock-settlement-runtime" / "tools" / "models" / "mmproj-gemma-4-E4B-it-BF16.gguf")
+    m = discover(tmp_path, home)
+    assert m["workers"]["eyes"]["gguf_path"] is None and m["workers"]["eyes"]["status"] == "PARTIAL"
+
+
+def test_coder_fallback_is_flagged_and_exact_name_wins(tmp_path):
+    home = make_home(tmp_path, False)
+    d = home / "bedrock-settlement-runtime" / "tools" / "models"
+    touch(d / "deepseek-coder-7b.gguf", 10)
+    m = discover(tmp_path, home)
+    assert m["workers"]["coder"]["fallback"] and m["workers"]["coder"]["status"] == "FOUND"
+    touch(d / "qwen2.5-coder-14b.gguf")
+    assert "fallback" not in discover(tmp_path, home)["workers"]["coder"]
+
+
+def test_other_drives_are_scanned(tmp_path):
+    home = make_home(tmp_path, False)
+    touch(tmp_path / "drive" / "mule_models" / "qwen2.5-3b-instruct-q4_k_m.gguf")
+    assert discover(tmp_path, home)["workers"]["brain"]["status"] == "FOUND"
+
+
+def test_ollama_manifest_without_blob_is_manifest_only_and_never_bound(tmp_path):
+    home = make_home(tmp_path, False)
+    man = home / ".ollama" / "models" / "manifests-v2" / "ollama.com" / "library" / "qwen2.5-coder" / "14b"
+    man.parent.mkdir(parents=True)
+    man.write_text(json.dumps({"layers": [{"mediaType": "application/vnd.ollama.image.model", "digest": "sha256:abc", "size": 9 * 2**30}]}))
+    m = discover(tmp_path, home)
+    assert m["ollama"]["models"][0]["status"] == "MANIFEST_ONLY" and m["workers"]["coder"]["status"] == "MISSING"
+    touch(home / ".ollama" / "models" / "blobs" / "sha256-abc", 5)
+    m = discover(tmp_path, home)
+    assert m["ollama"]["models"][0]["status"] == "PRESENT" and m["workers"]["coder"]["gguf_path"].endswith("sha256-abc")
+
+
+def test_image_install_preferred_drive_root_and_classification(tmp_path):
+    home = make_home(tmp_path, False)
+    for root in (tmp_path / "drive" / "InvokeAI", home / "invokeai"):
+        touch(root / "invokeai.yaml")
+        touch(root / "models" / "id1" / "z_image_turbo-Q4_K.gguf", 5)
+    touch(tmp_path / "drive" / "InvokeAI" / "models" / "id2" / "Qwen_3_4b-Q6_K.gguf", 3)
+    touch(tmp_path / "drive" / "InvokeAI" / "models" / "vae" / "ae.safetensors", 3)
+    touch(tmp_path / "drive" / "InvokeAI" / "models" / "lora" / "style_lora.safetensors", 3)
+    m = discover(tmp_path, home)
+    img = m["workers"]["image"]
+    assert img["gguf_path"].startswith(str(tmp_path / "drive" / "InvokeAI")) and len(img["installs"]) == 2
+    assert img["text_encoders"] and img["vaes"] and img["loras"]
+    assert any("z_image_turbo-Q4_K.gguf" in k for k in m["duplicates"])
+
+
+def test_acquire_hints_present_when_missing_and_binary_is_not_copied_from_linux(tmp_path):
+    m = discover(tmp_path, make_home(tmp_path, False))
+    a = m["workers"]["coder"]["acquire"]
+    assert "Qwen2.5-Coder-14B-Instruct-GGUF" in a["download"] and "/mnt/c/Users/home/" in a["linux_copy"]
+    ls = m["llama_server"]["acquire"]
+    assert ls["linux_copy"] is None and "ELF" in ls["note"] and "vulkan" in ls["download"]
+
+
+def test_inventory_table_lists_binaries_and_missing(tmp_path):
+    home = make_home(tmp_path)
+    t = mr.format_inventory(discover(tmp_path, home))
+    assert "llama-server: MISSING" in t and "ollama: MISSING" in t and "qwen2.5-3b-instruct-q4_k_m.gguf" in t
+
+
+def test_deep_walk_skips_system_trees_and_finds_stray_models(tmp_path):
+    touch(tmp_path / "drive" / "stuff" / "x" / "stray.gguf")
+    touch(tmp_path / "drive" / "Windows" / "hidden.gguf")
+    touch(tmp_path / "drive" / "node_modules" / "n.gguf")
+    names = {p.name for p in mr.deep_walk([tmp_path / "drive"])}
+    assert "stray.gguf" in names and "hidden.gguf" not in names and "n.gguf" not in names
+    m = mr.discover(home=make_home(tmp_path, False), env={}, ops=FakeOps(), drive_root=tmp_path / "drive", deep=True)
+    assert any(e["path"].endswith("stray.gguf") for e in m["inventory"])
