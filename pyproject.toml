@@ -8,8 +8,12 @@ version = "0.0.1"
 description = "MCP server that forges Minecraft Java 1.21.1+ (NeoForge / Fabric) mods with local models: deterministic gates, atomic rollback, wireframe and texture audits."
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "MIT" }
-authors = [{ name = "nkaralus" }]
+license = { text = "AGPL-3.0-only" }
+classifiers = [
+  "License :: OSI Approved :: GNU Affero General Public License v3",
+  "Programming Language :: Python :: 3",
+]
+authors = [{ name = "Nicholas Jonas Karalus" }]
 dependencies = [
   "mcp[cli]>=1.2",
   "pillow>=10",

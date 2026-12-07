@@ -2,7 +2,9 @@
 
 Target: **NeoForge 1.21.1** (Mojang mappings, Java 21). Hardware: RTX 5070 12 GB VRAM, 16 GB RAM, one heavy model at a time, `free_all_vram()` before `runClient`.
 
-Status: **scaffold + Phase 2 starter schemas.** `grimoire/nodes.json` and `harness/blueprint_compiler.py` (validation + ASCII/Mermaid topology, 6 tests) exist under `java_forge_mcp/`. The MCP server itself is not written: the `java-forge-mcp` entry point (`java_forge_mcp.mcp.server:main`) is a placeholder. Each phase ends with a human review.
+Status: **Phase 1 and Phase 2 built** (31 tests green). `telemetry/model_registry.py` (model vault, manifest discovery, VRAM lease, `free_all_vram()`/`before_run_client()`), `telemetry/subnetbus_core.py` (`10.2.1.0/24` registry, Mule validation, GI_1..GI_3 plus write fence), `grimoire/nodes.json` and `harness/blueprint_compiler.py` exist under `java_forge_mcp/`. The MCP server itself is not written: the `java-forge-mcp` entry point (`java_forge_mcp.mcp.server:main`) is a placeholder. Each phase ends with a human review.
+
+License: **AGPL-3.0-only** (decided; matches `engine-telemetry-bus`).
 
 ## Phase 1: Model Vault & `subnetbus` Telemetry Core (`telemetry/`)
 - Discover the shared `.forge_models.json` (override `FORGE_MODELS_JSON`; template `docs/model_registry.template.json`); report each worker `up`, `down` or `MISSING`.
@@ -32,6 +34,8 @@ Status: **scaffold + Phase 2 starter schemas.** `grimoire/nodes.json` and `harne
 - NeoForge 1.21.1 starter mod with `TelemetryBridge.java` plus optional `cora-sentinel` socket isolation.
 - Register `java-forge-mcp` in `air-ship-java`; validate Fighter (485), Corvette (1,606) and Frigate (3,724) end-to-end.
 
-## Open questions
-- **Licensing:** this repo is MIT; `engine-telemetry-bus` is AGPL-3.0 (`mule-protocol` is Apache-2.0). Decide: keep MIT with the bus as a runtime dependency, relicense the bus, or license this repo AGPL.
+## Known limits and open questions
+- `subnetbus` bounds are 2-D (x, y, w, h): fine for plan-view footprints, not for 3-D vehicle clearance (Phase 4 needs its own 3-D geometry).
+- VRAM `est_gib` figures in `model_registry.py` are budgeting estimates, not measurements; `free_all_vram()` and the lease are tested against fakes, not a live GPU.
+- The lease only does bookkeeping; loading/unloading models is the caller's job.
 - Missing local assets: Qwen 14B, Gemma 4 E4B and Qwen 3B GGUFs and `llama-server.exe` were not found on this machine.
