@@ -353,16 +353,16 @@ def acquire_hints(role: str, home: Path) -> Dict[str, Any]:
     dest = dest_models_dir(home)
     if role == "llama_server":
         run = dest.parent / "llama_vk"
-        return {"download": f'curl.exe -L -o "%TEMP%\\llama-vulkan.zip" {GH_LLAMA} && tar -xf "%TEMP%\\llama-vulkan.zip" -C "{run}"  (mkdir "{run}" first)',
+        return {"download": f'if not exist "{run}" mkdir "{run}" & curl.exe -L -o "%TEMP%\\llama-vulkan.zip" {GH_LLAMA} && tar -xf "%TEMP%\\llama-vulkan.zip" -C "{run}"',
                 "linux_copy": None,
-                "note": "A Linux llama-server is an ELF binary and cannot run on Windows: only the GGUF files can be copied across. Vulkan build matches os_profile.py."}
+                "note": "Run in cmd.exe. A Linux llama-server is an ELF binary and cannot run on Windows: only the GGUF files can be copied across. Vulkan build matches os_profile.py."}
     items = ACQUIRE[role]
     dl = " && ".join(f'curl.exe -L -o "{dest / local}" {HF.format(repo=r, file=f)}' for r, f, local in items)
     cp = " && ".join(
         f'cp "$(find / -xdev -iname \'{local.split(".gguf")[0].lower()}*.gguf\' -size +50M 2>/dev/null | head -1)" "/mnt/c/Users/{home.name}/bedrock-settlement-runtime/tools/models/{local}"'
         for _, _, local in items)
-    return {"download": dl + f'  (mkdir "{dest}" first)', "linux_copy": cp,
-            "note": "linux_copy is for the case the file only exists on the Ubuntu partition: it searches there and copies it onto the Windows drive. "
+    return {"download": f'if not exist "{dest}" mkdir "{dest}" & ' + dl, "linux_copy": cp,
+            "note": "download: run in cmd.exe. linux_copy is for the case the file only exists on the Ubuntu partition: it searches there and copies it onto the Windows drive. "
                     "Ubuntu mounts the Windows drive at /mnt/c (check with: ls /mnt/c/Users)."}
 
 
