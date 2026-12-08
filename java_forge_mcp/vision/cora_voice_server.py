@@ -1,9 +1,12 @@
 """Live CPU-only Cora Voice HTTP sidecar on 127.0.0.1:8085 (0.0 GB VRAM).
 
 Endpoints:
-  GET  /health -> {"ok": true, "port": 8085, "vram_gib": 0.0}
-  POST /listen -> records headset mic via sounddevice, transcribes with faster-whisper (CPU int8)
-  POST /speak  -> synthesizes with piper-tts (CPU) and plays audio
+  GET  /health        -> {"ok": true, "port": 8085, "vram_gib": 0.0, "listening": bool}
+  POST /listen/start  -> opens the mic and buffers (push-to-talk pressed)
+  POST /listen/stop   -> closes the mic and transcribes with faster-whisper CPU int8 (push-to-talk released) -> {"text": ...}
+  POST /listen        -> older fixed-window capture {"duration_s": 4.0}
+  POST /speak         -> synthesizes with piper-tts (CPU) and plays it {"text", "mood"}; answers when playback ends
+Malformed bodies get a 400 with a JSON error; nothing here raises into the HTTP thread.
 """
 from __future__ import annotations
 
@@ -29,13 +32,25 @@ class CoraVoiceHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802
         if self.path == "/health":
-            self._send_json(200, {"ok": True, "port": VOICE_PORT, "vram_gib": 0.0})
+            self._send_json(200, {"ok": True, "port": VOICE_PORT, "vram_gib": 0.0, "listening": self.bridge.listening})
             return
         self._send_json(404, {"ok": False, "error": "not_found"})
 
     def do_POST(self) -> None:  # noqa: N802
-        length = int(self.headers.get("Content-Length", "0"))
-        body = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
+            if not isinstance(body, dict):
+                raise ValueError("body must be a JSON object")
+        except (ValueError, UnicodeDecodeError) as exc:
+            self._send_json(400, {"ok": False, "error": "bad_request", "reason": str(exc)})
+            return
+        if self.path == "/listen/start":
+            self._send_json(200, self.bridge.start_listening())
+            return
+        if self.path == "/listen/stop":
+            self._send_json(200, self.bridge.stop_listening())
+            return
         if self.path == "/listen":
             dur = float(body.get("duration_s", 4.0))
             self._send_json(200, self.bridge.transcribe_push_to_talk(duration_s=dur))
