@@ -31,12 +31,19 @@ from java_forge_mcp.harness.blueprint_compiler import (
     to_mermaid,
     validate as validate_blueprint,
 )
+from java_forge_mcp.cascade.pipeline_fsm import forge_run_pipeline as _run_pipeline
 from java_forge_mcp.harness.self_heal_loop import forge_and_heal
 from java_forge_mcp.telemetry.model_registry import (
     VramLease,
     before_run_client,
     free_all_vram,
     load_manifest,
+)
+from java_forge_mcp.telemetry.router_gpu_lock import (
+    generate_models_ini,
+    probe_worker_health,
+    router_argv,
+    workers_from_manifest,
 )
 from java_forge_mcp.telemetry.subnetbus_core import ForgeBus
 from java_forge_mcp.vision.cora_voice_bridge import CoraVoiceBridge
@@ -173,6 +180,22 @@ def forge_vram_lease(action: str = "status") -> Dict[str, Any]:
 
 
 @mcp.tool()
+def forge_router_plan(write_ini: bool = False, port: int = 8080) -> Dict[str, Any]:
+    """Plan llama-server Router Mode (`--models-max 1`) from ~/.forge_models.json: models.ini text, argv, flag support, 3-state probes.
+
+    Flags come from `llama-server --help`, cached by the binary's SHA-256. Nothing is spawned; the preset is only written to
+    `~/.forge_models.ini` when write_ini is true.
+    """
+    manifest = load_manifest()
+    ini_path = Path.home() / ".forge_models.ini"
+    ini = generate_models_ini(ini_path if write_ini else None, workers=workers_from_manifest(manifest))
+    argv = router_argv(Path(manifest["llama_server"]["path"]), ini_path, port=port)
+    probes = {role: probe_worker_health(f"http://127.0.0.1:{w['port']}/health").value
+              for role, w in manifest["workers"].items() if role in ("coder", "eyes", "brain")}
+    return {"ok": True, "ini_path": str(ini_path), "ini_written": write_ini, "models_ini": ini, "argv": argv, "probes": probes}
+
+
+@mcp.tool()
 def forge_run_gametest(
     repo_path: Optional[str] = None,
     task: str = "runGameTestServer",
@@ -196,6 +219,30 @@ def forge_run_gametest(
         "stdout": proc.stdout[-4000:],
         "stderr": proc.stderr[-4000:],
     }
+
+
+@mcp.tool()
+def forge_run_pipeline(
+    staged_writes: Dict[str, str],
+    repo_path: Optional[str] = None,
+    untouched_files: Optional[List[str]] = None,
+    skip_gates: Optional[List[str]] = None,
+    run_datagen: bool = False,
+    run_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Lead-orchestrator entrypoint: 9-state fail-closed pipeline with shadow staging in .cascade_java/<run_id>/.
+
+    `staged_writes` maps repo-relative paths (src/**, docs/**) to full file contents. Nothing touches the repo before ATOMIC_COMMIT;
+    any gate failure rolls back and halts in the DLQ. A gate runs unless named in `skip_gates` (the skip is recorded, never silent).
+    """
+    return _run_pipeline(
+        str(_repo_root(repo_path)),
+        staged_writes=staged_writes,
+        untouched_files=untouched_files,
+        run_id=run_id,
+        skip_gates=skip_gates,
+        run_datagen=run_datagen,
+    )
 
 
 @mcp.tool()

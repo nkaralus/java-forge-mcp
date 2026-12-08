@@ -16,6 +16,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 DEFAULT_MULE_RAG_URL = "http://127.0.0.1:8765"
 VERIFIED_TAG = "java-forge-verified"
+CORA_CHANNELS = frozenset({"thought", "insight", "lore", "house_rule", "runtime_log"})  # mule-protocol/bridge/rag_server.py
 
 
 def _default_db_path() -> Path:
@@ -94,7 +95,7 @@ def promote_verified_pattern(
         conn.commit()
     finally:
         conn.close()
-    return {"ok": True, "backend": "sqlite_fallback"}
+    return {"ok": True, "backend": "sqlite_fallback", "mule_rag_ok": False}
 
 
 def retrieve_verified_patterns(
@@ -132,13 +133,17 @@ def retrieve_verified_patterns(
 def promote_cora_memory(
     body: str,
     *,
-    channel: str = "engineering",
+    channel: str = "insight",
     source: str = "java-forge-mcp",
     importance: float = 0.8,
     rag_url: Optional[str] = None,
     post_fn: Optional[Callable[[str, Dict[str, Any]], int]] = None,
 ) -> Dict[str, Any]:
-    """Publish a Cora memory to Mule RAG (:8765/api/cora/mind)."""
+    """Publish a Cora memory to Mule RAG (:8765/api/cora/mind). Valid channels: thought, insight, lore, house_rule, runtime_log."""
+    if channel not in CORA_CHANNELS:
+        raise ValueError(f"unknown Cora channel {channel!r}; Mule accepts {sorted(CORA_CHANNELS)}")
+    if not 0.0 <= importance <= 1.0:
+        raise ValueError(f"importance must be within 0..1, got {importance}")
     url = (rag_url or os.environ.get("MULE_RAG_URL") or DEFAULT_MULE_RAG_URL).rstrip("/")
     payload = {
         "channel": channel,
