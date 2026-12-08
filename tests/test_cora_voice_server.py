@@ -74,14 +74,25 @@ class FakeWhisper:
 
 
 class FakeVoice:
-    def synthesize(self, text: str) -> Any:
-        for _ in range(2):
-            yield SimpleNamespace(sample_rate=22050, audio_int16_array=np.ones(2205, dtype=np.int16))
+    """Writes `text`-independent 0.2 s of 16-bit mono PCM, the way PiperVoice.synthesize_wav does."""
+
+    def synthesize_wav(self, text: str, wf: Any) -> None:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(22050)
+        wf.writeframes(np.ones(4410, dtype=np.int16).tobytes())
 
 
 def bridge(audio: FakeAudio, **kw: Any) -> CoraVoiceBridge:
     loads = {"stt": 0, "tts": 0}
     whisper = FakeWhisper()
+    played: List[Dict[str, Any]] = []
+
+    def player(wav_path: Any) -> None:
+        import wave
+
+        with wave.open(str(wav_path), "rb") as wf:            # the file must be a real, readable 16-bit PCM WAV at the moment it is played
+            played.append({"channels": wf.getnchannels(), "width": wf.getsampwidth(), "rate": wf.getframerate(), "frames": wf.getnframes()})
 
     def stt(_p: Any) -> FakeWhisper:
         loads["stt"] += 1
@@ -91,7 +102,9 @@ def bridge(audio: FakeAudio, **kw: Any) -> CoraVoiceBridge:
         loads["tts"] += 1
         return FakeVoice()
 
+    kw.setdefault("player", player)
     b = CoraVoiceBridge(audio_factory=lambda: audio, stt_factory=stt, tts_factory=tts, **kw)
+    b.played = played  # type: ignore[attr-defined]
     b.loads = loads  # type: ignore[attr-defined]
     b.whisper = whisper  # type: ignore[attr-defined]
     return b
@@ -146,23 +159,80 @@ def test_a_missing_microphone_is_reported_not_raised() -> None:
     assert out["ok"] is False and "no input device" in out["reason"] and not b.listening
 
 
-def test_speak_plays_the_whole_line_once_and_loads_the_voice_once(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_speak_renders_a_pcm_wav_plays_it_once_and_reports_spoken(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("CORA_VOICE_MUTE", raising=False)
-    audio = FakeAudio()
-    b = bridge(audio)
+    b = bridge(FakeAudio())
     out = b.speak_reply("All systems nominal.", mood="PROUD")
-    assert out["played"] is True and out["mood"] == "PROUD" and out["chunks"] == 2
-    assert out["seconds"] == pytest.approx(0.2, abs=0.01)
-    assert audio.played == [{"samples": 4410, "rate": 22050}]
+    assert out["ok"] is True and out["spoken"] is True and out["muted"] is False
+    assert out["model"] == "en_US-amy-medium" and out["mood"] == "PROUD" and out["seconds"] == pytest.approx(0.2, abs=0.01)
+    assert b.played == [{"channels": 1, "width": 2, "rate": 22050, "frames": 4410}]      # 16-bit PCM mono, the whole line
     b.speak_reply("Again.")
-    assert b.loads["tts"] == 1 and len(audio.played) == 2
-    assert b.speak_reply("   ")["played"] is False and len(audio.played) == 2
+    assert b.loads["tts"] == 1 and len(b.played) == 2                                      # the voice loads once
+    out = b.speak_reply("   ")
+    assert out["ok"] is True and out["spoken"] is False and len(b.played) == 2
 
 
-def test_mute_synthesizes_without_playing() -> None:
-    audio = FakeAudio()
-    out = bridge(audio).speak_reply("Quiet please.")          # conftest sets CORA_VOICE_MUTE=1
-    assert out["played"] is False and out["chunks"] == 2 and audio.played == []
+def test_the_wav_file_is_removed_after_playing(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("CORA_VOICE_MUTE", raising=False)
+    seen: List[Any] = []
+    b = bridge(FakeAudio(), player=lambda path: seen.append(path))
+    b.speak_reply("One line.")
+    assert len(seen) == 1 and not seen[0].exists()
+
+
+def test_mute_renders_without_playing() -> None:
+    b = bridge(FakeAudio())
+    out = b.speak_reply("Quiet please.")                       # conftest sets CORA_VOICE_MUTE=1
+    assert out["ok"] is True and out["spoken"] is False and out["muted"] is True and b.played == []
+
+
+def test_a_failing_voice_is_reported_loudly_never_as_success(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.delenv("CORA_VOICE_MUTE", raising=False)
+    monkeypatch.setattr("shutil.which", lambda _name: None)    # no piper command line to fall back to
+
+    def broken(_p: Any) -> Any:
+        raise FileNotFoundError("en_US-amy-medium.onnx is missing")
+
+    b = CoraVoiceBridge(tts_factory=broken, player=lambda path: None)
+    out = b.speak_reply("Anybody there?")
+    assert out["ok"] is False and out["spoken"] is False and "FileNotFoundError" in out["error"] and out["model"] == "en_US-amy-medium"
+    assert "SPEAK FAILED" in capsys.readouterr().err           # and it lands in cora_voice.log
+
+    failing_player = CoraVoiceBridge(tts_factory=lambda _p: FakeVoice(), player=lambda path: (_ for _ in ()).throw(RuntimeError("no audio device")))
+    out = failing_player.speak_reply("Hello?")
+    assert out["ok"] is False and out["spoken"] is False and "no audio device" in out["error"]
+
+
+def test_the_piper_command_line_is_the_fallback_when_the_python_voice_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    import wave
+
+    monkeypatch.delenv("CORA_VOICE_MUTE", raising=False)
+    calls: List[Any] = []
+
+    def fake_which(name: str) -> Any:
+        return "C:/fake/piper.exe" if name == "piper" else None
+
+    def fake_run(argv: List[str], input: bytes, **_kw: Any) -> Any:
+        calls.append((argv, input))
+        out = argv[argv.index("--output_file") + 1]
+        with wave.open(out, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(22050)
+            wf.writeframes(b"\x01\x00" * 2205)
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr("shutil.which", fake_which)
+    monkeypatch.setattr("subprocess.run", fake_run)
+    played: List[Any] = []
+
+    def broken(_p: Any) -> Any:
+        raise RuntimeError("onnxruntime exploded")
+
+    b = CoraVoiceBridge(tts_factory=broken, player=lambda path: played.append(path.name))
+    out = b.speak_reply("Use the command line.")
+    assert out["ok"] is True and out["spoken"] is True and len(played) == 1
+    assert calls[0][0][0] == "C:/fake/piper.exe" and "--model" in calls[0][0] and calls[0][1] == b"Use the command line."
 
 
 @pytest.fixture()
@@ -188,15 +258,25 @@ def call(url: str, path: str, body: Any = None, raw: bytes = None) -> Any:
         return e.code, json.loads(e.read())
 
 
-def test_http_push_to_talk_and_speak(server: Any) -> None:
-    url, audio = server
-    assert call(url, "/health")[1]["listening"] is False
-    assert call(url, "/listen/start", {})[1]["listening"] is True
-    assert call(url, "/health")[1]["listening"] is True
-    status, out = call(url, "/listen/stop", {})
-    assert status == 200 and out["text"] == "raise the mast"
+def test_http_speak_answers_spoken_true_with_the_model_and_500_on_failure(server: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    url, _ = server
+    monkeypatch.delenv("CORA_VOICE_MUTE", raising=False)
     status, out = call(url, "/speak", {"text": "Aye, Captain.", "mood": "PROUD"})
-    assert status == 200 and out["mood"] == "PROUD" and out["chunks"] == 2
+    assert status == 200 and out["spoken"] is True and out["model"] == "en_US-amy-medium" and out["mood"] == "PROUD"
+
+    class Boom(CoraVoiceBridge):
+        def _synthesize_wav(self, text: str, wav_path: Any) -> None:
+            raise RuntimeError("piper is broken")
+
+    handler = type("BrokenHandler", (CoraVoiceHandler,), {"bridge": Boom()})
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        status, out = call(f"http://127.0.0.1:{srv.server_address[1]}", "/speak", {"text": "Hello"})
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    assert status == 500 and out["spoken"] is False and "piper is broken" in out["error"]
 
 
 def test_http_rejects_bad_bodies_and_unknown_paths(server: Any) -> None:

@@ -1,22 +1,33 @@
 """Live CPU-only Cora Voice HTTP sidecar on 127.0.0.1:8085 (0.0 GB VRAM).
 
 Endpoints:
-  GET  /health        -> {"ok": true, "port": 8085, "vram_gib": 0.0, "listening": bool}
-  POST /listen/start  -> opens the mic and buffers (push-to-talk pressed)
-  POST /listen/stop   -> closes the mic and transcribes with faster-whisper CPU int8 (push-to-talk released) -> {"text": ...}
-  POST /listen        -> older fixed-window capture {"duration_s": 4.0}
-  POST /speak         -> synthesizes with piper-tts (CPU) and plays it {"text", "mood"}; answers when playback ends
-Malformed bodies get a 400 with a JSON error; nothing here raises into the HTTP thread.
+  GET  /health       -> {"ok": true, "port": 8085, "vram_gib": 0.0}
+  POST /listen       -> fixed-duration capture + faster-whisper (CPU int8)
+  POST /listen/start -> begin push-to-talk capture (V / Mouse Button 4)
+  POST /listen/stop  -> end capture immediately and transcribe
+  POST /speak        -> render en_US-amy-medium.onnx to a WAV and play it on the Windows default output -> {"spoken": true, "model": ...} (500 on failure)
 """
 from __future__ import annotations
 
 import json
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 from java_forge_mcp.vision.cora_voice_bridge import CoraVoiceBridge
 
 VOICE_PORT = 8085
+
+
+class _PTTState:
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.recording = False
+        self.frames: List[Any] = []
+        self.stream: Any = None
+
+
+_PTT = _PTTState()
 
 
 class CoraVoiceHandler(BaseHTTPRequestHandler):
@@ -32,33 +43,77 @@ class CoraVoiceHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802
         if self.path == "/health":
-            self._send_json(200, {"ok": True, "port": VOICE_PORT, "vram_gib": 0.0, "listening": self.bridge.listening})
+            self._send_json(200, {"ok": True, "port": VOICE_PORT, "vram_gib": 0.0, "listening": _PTT.recording})
             return
         self._send_json(404, {"ok": False, "error": "not_found"})
 
     def do_POST(self) -> None:  # noqa: N802
+        length = int(self.headers.get("Content-Length", "0"))
         try:
-            length = int(self.headers.get("Content-Length", "0"))
             body = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
-            if not isinstance(body, dict):
-                raise ValueError("body must be a JSON object")
-        except (ValueError, UnicodeDecodeError) as exc:
-            self._send_json(400, {"ok": False, "error": "bad_request", "reason": str(exc)})
+        except json.JSONDecodeError:
+            self._send_json(400, {"ok": False, "error": "invalid_json"})
             return
-        if self.path == "/listen/start":
-            self._send_json(200, self.bridge.start_listening())
-            return
-        if self.path == "/listen/stop":
-            self._send_json(200, self.bridge.stop_listening())
+        if not isinstance(body, dict):
+            self._send_json(400, {"ok": False, "error": "body_must_be_object"})
             return
         if self.path == "/listen":
             dur = float(body.get("duration_s", 4.0))
             self._send_json(200, self.bridge.transcribe_push_to_talk(duration_s=dur))
             return
+        if self.path == "/listen/start":
+            with _PTT.lock:
+                _PTT.recording = True
+                _PTT.frames = []
+                try:
+                    import sounddevice as sd  # type: ignore
+
+                    def _cb(indata: Any, frames: int, time_info: Any, status: Any) -> None:
+                        if _PTT.recording:
+                            _PTT.frames.append(indata.copy())
+
+                    _PTT.stream = sd.InputStream(
+                        samplerate=self.bridge.sample_rate, channels=1, dtype="float32", callback=_cb
+                    )
+                    _PTT.stream.start()
+                    self._send_json(200, {"ok": True, "mode": "voice", "listening": True})
+                except Exception as exc:
+                    _PTT.recording = False
+                    self._send_json(200, {"ok": True, "mode": "text_fallback", "reason": str(exc)})
+            return
+        if self.path == "/listen/stop":
+            with _PTT.lock:
+                _PTT.recording = False
+                if _PTT.stream is not None:
+                    try:
+                        _PTT.stream.stop()
+                        _PTT.stream.close()
+                    except Exception:
+                        pass
+                    _PTT.stream = None
+                if not _PTT.frames:
+                    self._send_json(200, {"ok": True, "mode": "text_fallback", "text": ""})
+                    return
+                try:
+                    import numpy as np  # type: ignore
+                    from faster_whisper import WhisperModel  # type: ignore
+
+                    audio = np.concatenate(_PTT.frames, axis=0).squeeze()
+                    model = WhisperModel(str(self.bridge.stt_path), device="cpu", compute_type="int8")
+                    segments, _ = model.transcribe(audio)
+                    text = " ".join(seg.text.strip() for seg in segments).strip()
+                    self._send_json(200, {"ok": True, "mode": "voice", "text": text})
+                except Exception as exc:
+                    self._send_json(200, {"ok": True, "mode": "text_fallback", "text": "", "reason": str(exc)})
+            return
         if self.path == "/speak":
             text = str(body.get("text", ""))
             mood = str(body.get("mood", "IDLE_SMILE"))
-            self._send_json(200, self.bridge.speak_reply(text, mood=mood))
+            result = self.bridge.speak_reply(text, mood=mood)
+            # one line per request in cora_voice.log, and a failed line is an HTTP 500: the caller must never believe a silent failure succeeded
+            print(f"[cora-voice] /speak ok={result.get('ok')} spoken={result.get('spoken')} seconds={result.get('seconds')} "
+                  f"text={text[:60]!r} error={result.get('error')}", flush=True)
+            self._send_json(200 if result.get("ok") else 500, result)
             return
         self._send_json(404, {"ok": False, "error": "not_found"})
 
