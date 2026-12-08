@@ -229,6 +229,32 @@ def forge_cora_voice_turn(
     return {"ok": True, "stt": stt_res, "tts": tts_res}
 
 
+@mcp.tool()
+def forge_audit_cora_session(
+    session_dir: str = "C:/Users/Nkara/air-ship-java/run/cora_sessions/latest",
+) -> Dict[str, Any]:
+    """Parse Cora's post-session autopsy bundle into an engineering brief for Claude/Antigravity."""
+    sdir = Path(session_dir)
+    if not sdir.is_dir():
+        return {"ok": False, "error": f"Session directory not found: {session_dir}"}
+
+    def _read_jsonl(name: str) -> List[Dict[str, Any]]:
+        p = sdir / name
+        if not p.is_file():
+            return []
+        return [json.loads(ln) for ln in p.read_text(encoding="utf-8").splitlines() if ln.strip()]
+
+    summary_path = sdir / "SESSION_SUMMARY.md"
+    return {
+        "ok": True,
+        "session_dir": str(sdir),
+        "summary": summary_path.read_text(encoding="utf-8") if summary_path.is_file() else "",
+        "action_trace": _read_jsonl("action_trace.jsonl"),
+        "player_corrections": _read_jsonl("player_corrections.jsonl"),
+        "missing_capabilities": _read_jsonl("missing_capabilities.jsonl"),
+    }
+
+
 def main() -> None:
     mcp.run(transport="stdio")
 
