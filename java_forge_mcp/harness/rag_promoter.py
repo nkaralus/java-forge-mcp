@@ -50,23 +50,24 @@ def promote_verified_pattern(
     db_path: Optional[Path] = None,
     post_fn: Optional[Callable[[str, Dict[str, Any]], int]] = None,
 ) -> Dict[str, Any]:
-    """Publish a verified pattern to Mule RAG (:8765/api/notes) or SQLite fallback."""
+    """Publish a verified pattern to Mule RAG (:8765/api/write) or SQLite fallback."""
     url = (rag_url or os.environ.get("MULE_RAG_URL") or DEFAULT_MULE_RAG_URL).rstrip("/")
+    body_text = f"# {title}\n\n{content}"
+    if metadata:
+        body_text += f"\n\nmetadata: {json.dumps(metadata)}"
     payload = {
-        "title": title,
-        "tags": [VERIFIED_TAG, "neoforge-1.21.1"],
-        "content": content,
-        "metadata": metadata or {},
+        "tag": VERIFIED_TAG,
+        "body": body_text,
     }
 
     if post_fn is not None:
-        status = post_fn(f"{url}/api/notes", payload)
+        status = post_fn(f"{url}/api/write", payload)
         if 200 <= status < 300:
             return {"ok": True, "backend": "mule_rag", "status": status}
     else:
         try:
             req = urllib.request.Request(
-                f"{url}/api/notes",
+                f"{url}/api/write",
                 data=json.dumps(payload).encode("utf-8"),
                 headers={"Content-Type": "application/json"},
                 method="POST",
@@ -85,9 +86,9 @@ def promote_verified_pattern(
             (
                 datetime.now(timezone.utc).isoformat(),
                 title,
-                json.dumps(payload["tags"]),
+                json.dumps([VERIFIED_TAG, "neoforge-1.21.1"]),
                 content,
-                json.dumps(payload["metadata"]),
+                json.dumps(metadata or {}),
             ),
         )
         conn.commit()
@@ -126,3 +127,36 @@ def retrieve_verified_patterns(
         ]
     finally:
         conn.close()
+
+
+def promote_cora_memory(
+    body: str,
+    *,
+    channel: str = "engineering",
+    source: str = "java-forge-mcp",
+    importance: float = 0.8,
+    rag_url: Optional[str] = None,
+    post_fn: Optional[Callable[[str, Dict[str, Any]], int]] = None,
+) -> Dict[str, Any]:
+    """Publish a Cora memory to Mule RAG (:8765/api/cora/mind)."""
+    url = (rag_url or os.environ.get("MULE_RAG_URL") or DEFAULT_MULE_RAG_URL).rstrip("/")
+    payload = {
+        "channel": channel,
+        "body": body,
+        "source": source,
+        "importance": importance,
+    }
+    if post_fn is not None:
+        status = post_fn(f"{url}/api/cora/mind", payload)
+        return {"ok": 200 <= status < 300, "backend": "mule_rag", "status": status}
+    try:
+        req = urllib.request.Request(
+            f"{url}/api/cora/mind",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=3.0) as resp:
+            return {"ok": 200 <= resp.status < 300, "backend": "mule_rag", "status": resp.status}
+    except (urllib.error.URLError, OSError) as exc:
+        return {"ok": False, "backend": "mule_rag", "error": str(exc)}

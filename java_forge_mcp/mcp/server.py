@@ -90,6 +90,15 @@ def forge_compile_blueprint(
     return {"ok": True, "format": fmt.lower(), "topology": view}
 
 
+def _eyes_can_see() -> bool:
+    """True when the manifest's :8081 worker has a vision projector (a text-only Gemma 4 E2B would reject an image_url)."""
+    try:
+        eyes = json.loads((Path.home() / ".forge_models.json").read_text(encoding="utf-8"))["workers"]["eyes"]
+    except (OSError, KeyError, ValueError):
+        return True
+    return bool(eyes.get("mmproj_path")) and eyes.get("vision", True) is not False
+
+
 @mcp.tool()
 def forge_inspect_mesh(
     mesh_path: str,
@@ -110,7 +119,10 @@ def forge_inspect_mesh(
     out_abs = root / out_rel_path
     rendered = render_som_multiview(Path(mesh_path), out_abs, anchors=sock_anchors)
     result: Dict[str, Any] = {"ok": True, "render_path": str(rendered)}
-    if run_gemma:
+    if run_gemma and not _eyes_can_see():
+        result["gemma_skipped"] = ("Gemma 4 E2B on :8081 is text-only here (workers.eyes.mmproj_path is null in ~/.forge_models.json): "
+                                   "it cannot read the wireframe. Install a Gemma 4 mmproj GGUF next to the model, or read render_path yourself.")
+    elif run_gemma:
         card = audit_image(rendered, bus, frame_id="inspect-mesh", op="audit_wireframe")
         result["gemma_passed"] = card.passed
         result["verdict"] = card.verdict

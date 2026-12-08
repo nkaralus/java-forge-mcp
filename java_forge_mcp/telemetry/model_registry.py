@@ -31,7 +31,22 @@ INVOKEAI_URL = "http://127.0.0.1:9090"
 TARGET = {"loader": "NeoForge", "minecraft": "1.21.1", "mappings": "Mojang", "java": 21}
 
 # est_gib values are budgeting ESTIMATES (weights + KV cache), not measurements.
-# File names follow mule-protocol/bridge/start_vram.ps1 (qwen2.5-coder-14b.gguf, gemma-4-E4B-it-Q4_0.gguf + mmproj-...).
+# Models are found under C:\ai-models (Qwen_Qwen3-8B-Q4_K_M.gguf, google_gemma-4-E2B-it-Q4_K_M.gguf) via the scan dirs; start_vram.ps1 reads the generated manifest.
+def load_mode_args(llama: Optional[Path]) -> List[str]:
+    """The flag that turns mmap off for THIS llama-server build: older builds take --no-mmap, newer ones replaced it with -lm/--load-mode none."""
+    if llama is None or not llama.is_file():
+        return ["--no-mmap"]
+    try:
+        help_text = subprocess.run([str(llama), "--help"], capture_output=True, text=True, timeout=20).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ["--no-mmap"]
+    if "--no-mmap" in help_text:
+        return ["--no-mmap"]
+    if "--load-mode" in help_text:
+        return ["-lm", "none"]
+    return []
+
+
 ROLE_SPECS: Dict[str, Dict[str, Any]] = {
     # Deep Thinker: Qwen 3 8B Q4_K_M (5.03 GB). It never runs next to Minecraft: it boots only after free_all_vram() (see VramLease.acquire).
     "coder": {"port": 8080, "model": "Qwen 3 8B Q4_K_M", "residency": "on_demand", "heavy": True, "est_gib": 7.0, "gated_by_free_all_vram": True,
@@ -431,6 +446,9 @@ def discover(home: Optional[Path] = None, env: Optional[Dict[str, str]] = None, 
             entry["vaes"] = [e["path"] for e in w["entries"] if e["kind"] == "vae"]
         status = "FOUND" if gguf else "MISSING"
         if role == "eyes":
+            lm = load_mode_args(llama)                                    # --no-mmap on old builds, -lm none on new ones (the build in use rejects --no-mmap)
+            entry["extra_args"] = lm + ["-c", "2048"]
+            entry["args"] = " ".join(entry["extra_args"])
             mm = _match_globs(spec["mmproj_globs"], [p for p in ggufs if "mmproj" in p.name.lower()])
             entry.update(mmproj_path=str(mm) if mm else None)
             status = "FOUND" if gguf and mm else ("PARTIAL" if gguf or mm else "MISSING")
