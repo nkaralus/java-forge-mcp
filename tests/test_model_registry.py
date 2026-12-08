@@ -56,12 +56,50 @@ def test_unrelated_gguf_is_not_matched_to_a_role(tmp_path):
 
 def test_lease_one_heavy_at_a_time():
     L = mr.VramLease()
-    L.acquire("coder")
+    L.free_all(FakeOps())
+    L.acquire("coder", FakeOps())
     with pytest.raises(mr.LeaseError):
         L.acquire("eyes")
-    L.acquire("brain")                        # 9.0 + 2.5 = 11.5 fits the 11.5 GiB budget
+    L.acquire("brain")                        # 7.0 + 3.3 = 10.3 fits the 11.5 GiB budget
     with pytest.raises(mr.LeaseError):
         L.acquire("bogus")
+
+
+def test_qwen3_8b_coder_boots_only_after_free_all_vram_and_never_beside_minecraft():
+    L = mr.VramLease()
+    with pytest.raises(mr.LeaseError, match="free_all_vram"):
+        L.acquire("coder", FakeOps())                         # nothing freed the GPU yet
+    L.acquire("brain")
+    with pytest.raises(mr.LeaseError, match="free_all_vram"):
+        L.acquire("coder", FakeOps())                         # the brain still holds it
+    ops = FakeOps(procs=["llama-server.exe", "javaw.exe"])
+    rep = L.free_all(ops)                                     # kills llama-server, but Minecraft is still running
+    assert rep["ok"] and rep["minecraft_running"] and L.held == {}
+    with pytest.raises(mr.LeaseError, match="Minecraft"):
+        L.acquire("coder", ops)
+    L.free_all(FakeOps())
+    L.acquire("coder", FakeOps())                             # clear GPU, no Minecraft: allowed
+    L.release("coder")
+    with pytest.raises(mr.LeaseError, match="free_all_vram"):
+        L.acquire("coder", FakeOps())                         # one free_all authorises one boot
+
+
+def test_new_gguf_models_resolve_with_zero_missing_and_the_right_launch_args(tmp_path):
+    home = make_home(tmp_path, with_models=False)
+    models = tmp_path / "drive" / "ai-models"
+    touch(models / "gemma" / "google_gemma-4-E2B-it-Q4_K_M.gguf")
+    touch(models / "qwen" / "Qwen_Qwen3-8B-Q4_K_M.gguf")
+    touch(tmp_path / "drive" / "InvokeAI" / "Qwen_3_4b-Q6_K.gguf")
+    m = discover(tmp_path, home)
+    w = m["workers"]
+    assert w["coder"]["status"] == "FOUND" and w["coder"]["gguf_path"].endswith("Qwen_Qwen3-8B-Q4_K_M.gguf") and w["coder"]["port"] == 8080
+    assert w["eyes"]["status"] == "FOUND" and w["eyes"]["gguf_path"].endswith("google_gemma-4-E2B-it-Q4_K_M.gguf") and w["eyes"]["vision"] is False
+    assert w["eyes"]["fold_system"] is True and w["eyes"]["args"] == "--no-mmap -c 2048" and w["eyes"]["extra_args"] == ["--no-mmap", "-c", "2048"]
+    assert w["brain"]["status"] == "FOUND" and w["brain"]["gguf_path"].endswith("Qwen_3_4b-Q6_K.gguf") and w["brain"]["port"] == 8082
+    assert w["coder"]["gated_by_free_all_vram"] is True
+    assert [r for r in ("coder", "eyes", "brain") if w[r]["status"] == "MISSING"] == []
+    # :8081 + :8082 together stay far below the 12 GB card, and the 8B alone also fits
+    assert w["eyes"]["est_gib"] + w["brain"]["est_gib"] < mr.VRAM_GIB - 3.0 and w["coder"]["est_gib"] + w["brain"]["est_gib"] <= mr.VRAM_GIB - mr.HEADROOM_GIB
 
 
 def test_image_is_exclusive_both_ways():

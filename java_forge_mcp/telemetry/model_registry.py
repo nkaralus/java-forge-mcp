@@ -33,16 +33,19 @@ TARGET = {"loader": "NeoForge", "minecraft": "1.21.1", "mappings": "Mojang", "ja
 # est_gib values are budgeting ESTIMATES (weights + KV cache), not measurements.
 # File names follow mule-protocol/bridge/start_vram.ps1 (qwen2.5-coder-14b.gguf, gemma-4-E4B-it-Q4_0.gguf + mmproj-...).
 ROLE_SPECS: Dict[str, Dict[str, Any]] = {
-    "coder": {"port": 8080, "model": "Qwen 2.5 Coder 14B Instruct", "residency": "on_demand", "heavy": True, "est_gib": 9.0,
-              "role": "mule-protocol GBNF/JSON slot filler for Java 21 / NeoForge 1.21.1 code",
-              "globs": ["qwen2.5-coder-14b*.gguf"], "fallback_globs": ["*coder*.gguf"], "ollama_tags": ["qwen2.5-coder:14b"]},
-    "eyes": {"port": 8081, "model": "Gemma 4 E4B Vision", "residency": "on_demand", "heavy": True, "est_gib": 5.5, "fold_system": True,
-             "role": "Art Director: structured defect cards from Blender Workbench wireframes and textures",
-             "globs": ["gemma-4-e4b-it*.gguf", "gemma-4*e4b*.gguf", "gemma4*e4b*.gguf"],
+    # Deep Thinker: Qwen 3 8B Q4_K_M (5.03 GB). It never runs next to Minecraft: it boots only after free_all_vram() (see VramLease.acquire).
+    "coder": {"port": 8080, "model": "Qwen 3 8B Q4_K_M", "residency": "on_demand", "heavy": True, "est_gib": 7.0, "gated_by_free_all_vram": True,
+              "role": "Deep Thinker / coder: GBNF/JSON slot filler for Java 21 / NeoForge 1.21.1 code (swapped in with free_all_vram())",
+              "globs": ["qwen_qwen3-8b*.gguf", "qwen3-8b*.gguf", "qwen2.5-coder-14b*.gguf"], "fallback_globs": ["*coder*.gguf"], "ollama_tags": ["qwen2.5-coder:14b"]},
+    # Planner & Teacher: Gemma 4 E2B Q4_K_M (3.46 GB), no system role, --no-mmap -c 2048 so :8081 + :8082 fit beside runClient.
+    "eyes": {"port": 8081, "model": "Gemma 4 E2B Q4_K_M", "residency": "on_demand", "heavy": True, "est_gib": 4.5, "fold_system": True,
+             "extra_args": ["--no-mmap", "-c", "2048"], "args": "--no-mmap -c 2048",
+             "role": "Planner & Teacher (Art Director when a mmproj is installed): structured plans and defect cards",
+             "globs": ["*gemma-4-e2b-it*q4_k_m*.gguf", "gemma-4-e4b-it*.gguf", "gemma-4*e4b*.gguf", "gemma4*e4b*.gguf"],
              "mmproj_globs": ["mmproj-gemma-4-e4b*.gguf", "gemma-4-e4b*mmproj*.gguf", "mmproj*gemma*4*e4b*.gguf"]},
-    "brain": {"port": 8082, "model": "Qwen 2.5 3B Instruct Q4_K_M", "residency": "resident", "heavy": False, "est_gib": 2.5,
-              "role": "resident ~2.5 GB in-mod brain (NPC/entity cognition) reached via TelemetryBridge.java",
-              "globs": ["qwen2.5-3b-instruct*.gguf"], "ollama_tags": ["qwen2.5:3b", "qwen2.5:3b-instruct"]},
+    "brain": {"port": 8082, "model": "Qwen 3 4B Q6_K", "residency": "resident", "heavy": False, "est_gib": 3.3, "args": "-ngl 99 -c 4096",
+              "role": "resident in-mod brain / runtime step actuator (NPC/entity cognition) reached via TelemetryBridge.java",
+              "globs": ["qwen_3_4b-q6_k*.gguf", "qwen3-4b*q6_k*.gguf", "qwen2.5-3b-instruct*.gguf"], "ollama_tags": ["qwen2.5:3b", "qwen2.5:3b-instruct"]},
     "image": {"ports": [8083, 9090], "model": "Z-Image-Turbo Q4_K", "residency": "on_demand", "heavy": True, "exclusive": True,
               "est_gib": 8.0, "backend_url": INVOKEAI_URL,
               "role": "local image generation; output is downscaled with Image.NEAREST to 16/32/64 px",
@@ -118,7 +121,7 @@ def parse_os_profile(path: Path) -> Dict[str, Any]:
     return hints
 
 
-KNOWN_DRIVE_DIRS = ("mule_models", "InvokeAI", "models", "ComfyUI", "stable-diffusion-webui", "stable-diffusion-webui-forge", "Forge",
+KNOWN_DRIVE_DIRS = ("ai-models", "mule_models", "InvokeAI", "models", "ComfyUI", "stable-diffusion-webui", "stable-diffusion-webui-forge", "Forge",
                     "sd-webui-forge", "Automatic1111", "llama.cpp", "LLM", "AI")
 KNOWN_HOME_DIRS = (".ollama/models", ".cache/huggingface/hub", ".cache/lm-studio/models", "invokeai", "InvokeAI", "ComfyUI",
                    "stable-diffusion-webui", "ai-toolkit", "llama.cpp", "bedrock-settlement-runtime/tools/models", "mule-protocol/models")
@@ -340,8 +343,12 @@ def scan_binaries(home: Path, env: Optional[Dict[str, str]] = None, extra_files:
 
 def _match_globs(globs: Iterable[str], paths: Iterable[Path]) -> Optional[Path]:
     gl = [g.lower() for g in globs]
-    hits = sorted(p for p in paths if any(fnmatch.fnmatch(p.name.lower(), g) for g in gl))
-    return hits[0] if hits else None
+    paths = list(paths)
+    for g in gl:                                                       # the globs are in priority order: the newest model first
+        hits = sorted(p for p in paths if fnmatch.fnmatch(p.name.lower(), g))
+        if hits:
+            return hits[0]
+    return None
 
 
 def match_role(role: str, ggufs: Iterable[Path]) -> Optional[Path]:
@@ -427,6 +434,9 @@ def discover(home: Optional[Path] = None, env: Optional[Dict[str, str]] = None, 
             mm = _match_globs(spec["mmproj_globs"], [p for p in ggufs if "mmproj" in p.name.lower()])
             entry.update(mmproj_path=str(mm) if mm else None)
             status = "FOUND" if gguf and mm else ("PARTIAL" if gguf or mm else "MISSING")
+            if gguf and not mm and "e2b" in gguf.name.lower():          # Gemma 4 E2B is the text planner / teacher: a mmproj is optional
+                status = "FOUND"
+                entry["vision"] = False
         entry.update(gguf=(gguf.name if gguf else spec["globs"][0]), gguf_path=str(gguf) if gguf else None, status=status,
                      up=ops.http("GET", HEALTH[role], 1.0) is not None)
         if fallback:
@@ -573,17 +583,32 @@ class VramLease:
     def __init__(self, vram_gib: float = VRAM_GIB, headroom_gib: float = HEADROOM_GIB):
         self.budget = vram_gib - headroom_gib
         self.held: Dict[str, float] = {}
+        self.gpu_clear = False            # True only right after a successful free_all(); consumed by the next acquire
+
+    def free_all(self, ops: Optional[ProcessOps] = None) -> Dict[str, Any]:
+        """free_all_vram() and, when it worked, forget every hold: the GPU really is empty."""
+        rep = free_all_vram(ops)
+        if rep["ok"]:
+            self.held.clear()
+            self.gpu_clear = True
+        return rep
 
     @property
     def used(self) -> float:
         return sum(self.held.values())
 
-    def acquire(self, role: str) -> None:
+    def acquire(self, role: str, ops: Optional[ProcessOps] = None) -> None:
         if role not in ROLE_SPECS:
             raise LeaseError(f"unknown role {role!r}")
         if role in self.held:
             return
         spec = ROLE_SPECS[role]
+        if spec.get("gated_by_free_all_vram"):                       # Qwen 3 8B: only on an empty GPU, never beside Minecraft
+            if not self.gpu_clear or self.held:
+                raise LeaseError(f"{role} boots only straight after a successful free_all_vram() (held: {sorted(self.held)})")
+            if any(n.lower() in ("minecraft.windows.exe", "javaw.exe") for n in (ops or ProcessOps()).names()):
+                raise LeaseError(f"{role} must never run beside Minecraft: close runClient first")
+        self.gpu_clear = False
         if spec.get("exclusive") and self.held:
             raise LeaseError(f"{role} needs the whole GPU but {sorted(self.held)} hold it: free_all_vram() first")
         if "image" in self.held:
@@ -604,7 +629,7 @@ class VramLease:
         if not ls.get("path") or not brain.get("gguf_path"):
             raise LeaseError("cannot reclaim :8082: llama-server or the 3B GGUF is MISSING in the manifest")
         self.acquire("brain")
-        argv = [ls["path"], "-m", brain["gguf_path"], "--port", "8082"] + ls.get("args", "-ngl 99").split()
+        argv = [ls["path"], "-m", brain["gguf_path"], "--port", "8082"] + (brain.get("args") or ls.get("args", "-ngl 99")).split()
         ops.spawn(argv)
         return argv
 
