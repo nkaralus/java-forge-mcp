@@ -255,6 +255,72 @@ def forge_audit_cora_session(
     }
 
 
+CORA_REMOTE_URL = os.environ.get("CORA_REMOTE_URL", "http://127.0.0.1:8086")
+
+
+def _cora_remote(method: str, path: str, payload: Optional[Dict[str, Any]] = None, timeout: float = 40.0) -> Dict[str, Any]:
+    """Calls the live game's Cora remote bridge (loopback only). Never raises: a closed game is an answer, not a crash."""
+    import urllib.error
+    import urllib.request
+
+    if not CORA_REMOTE_URL.startswith(("http://127.0.0.1:", "http://localhost:")):
+        return {"ok": False, "error": "the Cora remote bridge is loopback only"}
+    data = None if payload is None else json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(CORA_REMOTE_URL + path, data=data, method=method, headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - fixed loopback URL
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        try:
+            return json.loads(exc.read().decode("utf-8"))
+        except (ValueError, OSError):
+            return {"ok": False, "error": f"HTTP {exc.code} from the Cora remote bridge"}
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        return {
+            "ok": False,
+            "error": f"Cora's remote bridge is not answering on {CORA_REMOTE_URL} ({exc}). Start `gradlew runClient` and load a world.",
+        }
+
+
+@mcp.tool()
+def forge_cora_look() -> Dict[str, Any]:
+    """Look through Cora in the running game: her position, yaw/pitch, form (DRONE/HOLOGRAM), held item, the player's crosshair target, the nearest airship and the blocks around her."""
+    return _cora_remote("GET", "/cora/look")
+
+
+@mcp.tool()
+def forge_cora_act(tool: str, args: Optional[Dict[str, Any]] = None, wait: bool = False) -> Dict[str, Any]:
+    """Make Cora act in the running game. `tool` is one of her tools (MOVE_TO, PLACE_BLOCK, BREAK_BLOCK, FILL_STRUCTURE, CRAFT_ITEM, SMELT_ITEM, OPEN_AND_TRANSFER, HELM_SET, DOCK_HOLOGRAM, USE_BLOCK_OR_ITEM, ...); `wait` makes MOVE_TO return after she arrives. Returns the verified result."""
+    return _cora_remote("POST", "/cora/act", {"tool": tool, "args": args or {}, "wait": wait})
+
+
+@mcp.tool()
+def forge_cora_scan_building(name: str, radius: int = 12, pos1: Optional[List[int]] = None, pos2: Optional[List[int]] = None) -> Dict[str, Any]:
+    """Capture the building around Cora (or the box pos1..pos2) as a replayable script (run/cora_scripts/<name>.json) and a mod structure file; returns the block count and palette."""
+    payload: Dict[str, Any] = {"name": name, "radius": radius}
+    if pos1 is not None and pos2 is not None:
+        payload.update({"pos1": pos1, "pos2": pos2})
+    return _cora_remote("POST", "/cora/scan_structure", payload)
+
+
+@mcp.tool()
+def forge_cora_screenshot(
+    label: str = "inspect",
+    target: Optional[str] = None,
+    offset: Optional[List[float]] = None,
+    pos: Optional[List[int]] = None,
+) -> Dict[str, Any]:
+    """Save run/cora_captures/<label>.png as seen through Cora's camera. Optional `target` (cora|crosshair|player|pos with `pos`) and `offset` [dx,dy,dz] fly her to target+offset looking at it. Returns the PNG path to open and inspect."""
+    payload: Dict[str, Any] = {"label": label}
+    if target is not None:
+        payload["target"] = target
+    if offset is not None:
+        payload["offset"] = offset
+    if pos is not None:
+        payload["pos"] = pos
+    return _cora_remote("POST", "/cora/screenshot", payload)
+
+
 def main() -> None:
     mcp.run(transport="stdio")
 
